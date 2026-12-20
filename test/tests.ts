@@ -588,6 +588,42 @@ export function registerTests(options: {
     await deferClose(es)
   })
 
+  test('can explicitly reconnect after HTTP 204', async () => {
+    let requests = 0
+    const onDisconnect = getCallCounter()
+    const onMessage = getCallCounter()
+    const url = `${baseUrl}:${port}/`
+    const es = createEventSource({
+      url,
+      fetch: async () => {
+        requests++
+        if (requests === 1) {
+          return {body: null, status: 204, redirected: false, url}
+        }
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('data: reconnected\n\n'))
+            controller.close()
+          },
+        })
+        return {body, status: 200, redirected: false, url}
+      },
+      onDisconnect,
+      onMessage,
+    })
+    try {
+      await onDisconnect.waitForCallCount(1)
+      expect(es.readyState).toBe(CLOSED)
+      es.connect()
+      es.connect()
+      expect(requests).toBe(2)
+      await onMessage.waitForCallCount(1)
+      expect(onMessage.lastCall.lastArg.data).toBe('reconnected')
+    } finally {
+      es.close()
+    }
+  })
+
   test('can send plain-text string data as POST request with headers', async () => {
     const onMessage = getCallCounter()
     const es = createEventSource({
