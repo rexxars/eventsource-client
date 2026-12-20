@@ -210,33 +210,32 @@ export function createEventSource(
     const decoder = new TextDecoder()
 
     const reader = stream.getReader()
-    let open = true
-
     readyState = OPEN
 
-    do {
-      const {done, value} = await reader.read()
-      if (value) {
-        parser.feed(decoder.decode(value, {stream: !done}))
+    try {
+      let done = false
+      while (!done) {
+        const result = await reader.read()
+        done = result.done
+        if (result.value) {
+          parser.feed(decoder.decode(result.value, {stream: !done}))
+        }
       }
+    } finally {
+      reader.releaseLock()
+    }
 
-      if (!done) {
-        continue
-      }
+    request = null
+    parser.reset()
 
-      open = false
-      request = null
-      parser.reset()
+    // EventSources never close unless explicitly handled with `.close()`:
+    // Implementors should send an `done`/`complete`/`disconnect` event and
+    // explicitly handle it in client code, or send an HTTP 204.
+    scheduleReconnect()
 
-      // EventSources never close unless explicitly handled with `.close()`:
-      // Implementors should send an `done`/`complete`/`disconnect` event and
-      // explicitly handle it in client code, or send an HTTP 204.
-      scheduleReconnect()
-
-      // Calling scheduleReconnect() prior to onDisconnect() allows consumers to
-      // explicitly call .close() before the reconnection is performed.
-      onDisconnect()
-    } while (open)
+    // Calling scheduleReconnect() prior to onDisconnect() allows consumers to
+    // explicitly call .close() before the reconnection is performed.
+    onDisconnect()
   }
 
   function onEvent(msg: EventSourceMessage) {

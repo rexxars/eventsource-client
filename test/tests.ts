@@ -171,6 +171,40 @@ export function registerTests(options: {
     await deferClose(es)
   })
 
+  for (const outcome of ['eof', 'error'] as const) {
+    test(`releases the response reader before reconnecting after ${outcome}`, async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (outcome === 'error') {
+            controller.error(new Error('stream failed'))
+          } else {
+            controller.enqueue(new TextEncoder().encode('data: hello\n\n'))
+            controller.close()
+          }
+        },
+      })
+      const onMessage = getCallCounter()
+      let lockedOnReconnect: boolean | undefined
+      const onScheduleReconnect = getCallCounter(() => {
+        lockedOnReconnect = body.locked
+      })
+      const es = createEventSource({
+        url: `${baseUrl}:${port}/`,
+        fetch: async () => ({body, status: 200, redirected: false, url: `${baseUrl}:${port}/`}),
+        onMessage,
+        onScheduleReconnect,
+      })
+      try {
+        await onScheduleReconnect.waitForCallCount(1)
+        expect(lockedOnReconnect).toBe(false)
+        expect(body.locked).toBe(false)
+        expect(onMessage.callCount).toBe(outcome === 'eof' ? 1 : 0)
+      } finally {
+        es.close()
+      }
+    })
+  }
+
   test('will not reconnect after explicit `close()`', async () => {
     const request = fetch || globalThis.fetch
     const onMessage = getCallCounter()
