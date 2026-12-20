@@ -192,6 +192,7 @@ export function createEventSource(
     if (status === 204) {
       onDisconnect()
       close()
+      request = null
       return
     }
 
